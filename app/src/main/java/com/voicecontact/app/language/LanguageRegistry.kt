@@ -6,43 +6,60 @@ import java.util.Locale
 class IcuScriptLanguageProvider(
     override val languageTag: String,
     override val displayName: String,
-    transliteratorId: String
+    transliteratorId: String,
+    reverseTransliteratorId: String? = null
 ) : LanguageProvider {
+
     private val transliterator: Transliterator? = runCatching {
         Transliterator.getInstance(transliteratorId)
     }.getOrNull()
+
+    private val reverseTransliterator: Transliterator? =
+        reverseTransliteratorId?.let { id ->
+            runCatching {
+                Transliterator.getInstance(id)
+            }.getOrNull()
+        }
+
     private val latinAscii: Transliterator? = runCatching {
         Transliterator.getInstance("Latin-ASCII")
     }.getOrNull()
 
     override fun toLatin(text: String): String {
-        // Preserve the Hindi "sh" sound before stripping macrons/diacritics.
-        val scriptLatin = transliterator?.transliterate(text)
-            ?.replace("ś", "sh", ignoreCase = false)
-            ?.replace("ṣ", "sh", ignoreCase = false)
+        val converted = transliterator?.transliterate(text)
+            ?.replace("ś", "sh")
+            ?.replace("ṣ", "sh")
             ?: text
-        return latinAscii?.transliterate(scriptLatin) ?: scriptLatin
+
+        return latinAscii?.transliterate(converted) ?: converted
+    }
+
+    override fun fromLatin(text: String): String {
+        return reverseTransliterator?.transliterate(text) ?: text
     }
 }
 
+
 class EnglishLanguageProvider : LanguageProvider {
+
     override val languageTag = "en-IN"
     override val displayName = "English"
+
     override fun toLatin(text: String): String = text
+
+    override fun fromLatin(text: String): String = text
 }
 
 object LanguageRegistry {
-    /**
-     * Add future providers here. Example:
-     * IcuScriptLanguageProvider("mr-IN", "Marathi", "Devanagari-Latin; Latin-ASCII")
-     * Gujarati can use "Gujarati-Latin; Latin-ASCII".
-     */
+
     fun defaultProviders(): List<LanguageProvider> = listOf(
         EnglishLanguageProvider(),
+
         IcuScriptLanguageProvider(
             languageTag = "hi-IN",
             displayName = "Hindi",
-            transliteratorId = "Devanagari-Latin"
+            transliteratorId = "Devanagari-Latin",
+            reverseTransliteratorId = "Latin-Devanagari"
         )
     )
 
@@ -52,3 +69,4 @@ object LanguageRegistry {
         .replace(Regex("\\s+"), " ")
         .trim()
 }
+

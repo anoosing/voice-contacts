@@ -8,6 +8,7 @@ import java.util.Locale
 class ContactMatcher(
     private val providers: List<LanguageProvider>
 ) {
+
     private val commandWords = setOf(
         "call", "phone", "dial", "please", "to", "the",
         "i", "want", "speak", "talk", "with", "contact",
@@ -25,30 +26,24 @@ class ContactMatcher(
         limit: Int = 10
     ): List<SearchResult> {
 
-        val query = normalize(rawQuery)
-            .split(" ")
-            .filter { it.isNotBlank() }
-            .filterNot { it in commandWords }
-            .joinToString(" ")
+        val query = cleanQuery(rawQuery)
 
         if (query.isBlank()) return emptyList()
 
+        val queryForms = forms(query)
+
         return contacts.mapNotNull { contact ->
 
-            val name = normalize(contact.displayName)
+            val candidateForms = forms(contact.displayName)
 
-            if (name.isBlank()) return@mapNotNull null
+            val bestScore = queryForms.maxOfOrNull { queryForm ->
+                candidateForms.maxOfOrNull { candidateForm ->
+                    score(queryForm, candidateForm)
+                } ?: 0
+            } ?: 0
 
-            val directScore = directMatchScore(query, name)
-
-            val score = if (directScore > 0) {
-                directScore
-            } else {
-                transliterationScore(query, name)
-            }
-
-            if (score >= 55) {
-                SearchResult(contact, score)
+            if (bestScore >= 55) {
+                SearchResult(contact, bestScore)
             } else {
                 null
             }
@@ -61,70 +56,93 @@ class ContactMatcher(
             .take(limit)
     }
 
-    private fun directMatchScore(
-        query: String,
-        name: String
-    ): Int {
+    private fun cleanQuery(value: String): String {
 
-        if (query == name) return 100
+        val words = normalize(value)
+            .split(" ")
+            .filter { it.isNotBlank() }
 
-        if (name.startsWith(query)) return 98
-
-        if (name.contains(query)) return 95
-
-        val queryWords = query.split(" ")
-        val nameWords = name.split(" ")
-
-        // Every search word must match a contact word.
-        val scores = queryWords.map { queryWord ->
-
-            nameWords.maxOfOrNull { nameWord ->
-                wordScore(queryWord, nameWord)
-            } ?: 0
-
+        val filtered = words.filterNot {
+            it in commandWords
         }
 
-        if (scores.any { it < 55 }) return 0
-
-        return scores.average().toInt()
+        return normalize(
+            (if (filtered.isNotEmpty()) filtered else words)
+                .joinToString(" ")
+        )
     }
 
-    private fun transliterationScore(
-        query: String,
-        name: String
-    ): Int {
+    private fun forms(value: String): Set<String> {
 
-        var bestScore = 0
+        val output = linkedSetOf<String>()
 
-        for (provider in providers) {
+        fun addForm(form: String) {
 
-            try {
+            val normalized = normalize(form)
 
-                val queryLatin = normalize(provider.toLatin(query))
-                val nameLatin = normalize(provider.toLatin(name))
+            if (normalized.isBlank()) return
 
-                if (queryLatin.isBlank() || nameLatin.isBlank()) {
-                    continue
+            output.add(normalized)
+
+            // Common Hindi transliteration spelling variation.
+            val reduced = normalized.split(" ").joinToString(" ") { word ->
+                if (word.length > 3 && word.endsWith("a")) {
+                    word.dropLast(1)
+                } else {
+                    word
                 }
+            }
 
-                val score = directMatchScore(queryLatin, nameLatin)
-
-                if (score > bestScore) {
-                    bestScore = score
-                }
-
-            } catch (_: Exception) {
-                // Ignore an unavailable transliteration provider.
+            if (reduced.isNotBlank()) {
+                output.add(reduced)
             }
         }
 
-        return bestScore
+        addForm(value)
+
+        providers.forEach { provider ->
+
+            runCatching {
+                addForm(provider.toLatin(value))
+            }
+
+            runCatching {
+                addForm(provider.fromLatin(value))
+            }
+        }
+
+        return output
     }
 
-    private fun wordScore(
-        query: String,
-        candidate: String
-    ): Int {
+    private fun score(query: String, candidate: String): Int {
+
+        if (query.isBlank() || candidate.isBlank()) return 0
+
+        if (query == candidate) return 100
+
+        if (candidate.startsWith(query)) return 98
+
+        if (candidate.contains(query)) return 95
+
+        val queryWords = query.split(" ").filter { it.isNotBlank() }
+        val candidateWords = candidate.split(" ").filter { it.isNotBlank() }
+
+        if (queryWords.isEmpty() || candidateWords.isEmpty()) return 0
+
+        // Every query word must match a contact word.
+        val wordScores = queryWords.map { queryWord ->
+
+            candidateWords.maxOfOrNull { candidateWord ->
+                wordScore(queryWord, candidateWord)
+            } ?: 0
+        }
+
+        if (wordScores.any { it < 55 }) return 0
+
+        return wordScores.average().toInt()
+    }
+
+    private fun wordScore(query: String, candidate: String): Int {
 
         if (query == candidate) return 100
 
@@ -132,9 +150,7 @@ class ContactMatcher(
 
         if (candidate.contains(query)) return 90
 
-        if (query.length < 4 || candidate.length < 4) {
-            return 0
-        }
+        if (query.length < 4 || candidate.length < 4) return 0
 
         val distance = levenshtein(query, candidate)
         val maxLength = maxOf(query.length, candidate.length)
