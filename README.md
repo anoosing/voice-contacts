@@ -1,4 +1,6 @@
-# Voice Contact (Android)
+# # Voice Contact – Android Voice Search and Dialer App
+
+Voice Contact is a Kotlin-based Android application that allows users to find and call contacts using voice commands. It supports multilingual voice recognition, including Hindi and English, making contact searching easier, especially for users who prefer speaking instead of typing.
 
 A simple, local-first Android application designed to make calling contacts easier, especially for older users.
 
