@@ -3,6 +3,7 @@ package com.voicecontact.app.search
 
 import com.voicecontact.app.contacts.Contact
 import com.voicecontact.app.language.LanguageProvider
+import com.voicecontact.app.language.LanguageRegistry
 import java.util.Locale
 
 class ContactMatcher(
@@ -12,12 +13,19 @@ class ContactMatcher(
     private val commandWords = setOf(
         "call", "phone", "dial", "please", "to", "the",
         "i", "want", "speak", "talk", "with", "contact",
-        "number", "lagao", "lagana", "karo", "karna",
-        "ko", "ka", "ki", "ke", "se", "mujhe",
-        "baat", "karni", "hai",
+        "number",
+
+        "lagao", "lagana", "karo", "karna",
+        "mujhe", "baat", "karni", "hai",
+
         "फोन", "लगाओ", "लगाना", "करो", "करना",
-        "को", "का", "की", "के", "से", "मुझे",
-        "बात", "करनी", "है", "मिलाओ", "डायल"
+        "मुझे", "बात", "करनी", "है",
+        "मिलाओ", "डायल"
+    )
+
+    private val relationshipWords = setOf(
+        "ki", "ka", "ke", "ko", "se",
+        "कि", "की", "का", "के", "को", "से"
     )
 
     fun search(
@@ -26,180 +34,250 @@ class ContactMatcher(
         limit: Int = 10
     ): List<SearchResult> {
 
-        val query = cleanQuery(rawQuery)
+        if (limit <= 0) return emptyList()
 
-        if (query.isBlank()) return emptyList()
+        val queryVariants = createVariants(rawQuery)
 
-        val queryForms = forms(query)
+        if (queryVariants.isEmpty()) return emptyList()
 
         return contacts.mapNotNull { contact ->
 
-            val candidateForms = forms(contact.displayName)
+            val contactVariants = createVariants(contact.displayName)
 
-            val bestScore = queryForms.maxOfOrNull { queryForm ->
-                candidateForms.maxOfOrNull { candidateForm ->
-                    score(queryForm, candidateForm)
-                } ?: 0
-            } ?: 0
+            val score = calculateBestScore(
+                queryVariants,
+                contactVariants
+            )
+            // android.util.Log.d(
+            //     "VoiceContactSearch",
+            //     """
+            //     --------------------------------
+            //     QUERY: $rawQuery
+            //     QUERY VARIANTS: $queryVariants
+            //     CONTACT: ${contact.displayName}
+            //     CONTACT VARIANTS: $contactVariants
+            //     SCORE: $score
+            //     --------------------------------
+            //     """.trimIndent()
+            // )
 
-            if (bestScore >= 55) {
-                SearchResult(contact, bestScore)
+            if (score == 100) {
+                SearchResult(contact, score)
             } else {
                 null
             }
-
-        }.distinctBy { it.contact.id }
+        }
+            .distinctBy { it.contact.id }
             .sortedWith(
                 compareByDescending<SearchResult> { it.score }
-                    .thenBy { it.contact.displayName }
+                    .thenBy {
+                        it.contact.displayName.lowercase(Locale.ROOT)
+                    }
             )
             .take(limit)
     }
 
-    private fun cleanQuery(value: String): String {
+    private fun calculateBestScore(
+        queryVariants: List<List<String>>,
+        contactVariants: List<List<String>>
+    ): Int {
 
-        val words = normalize(value)
-            .split(" ")
-            .filter { it.isNotBlank() }
+        for (query in queryVariants) {
+            for (candidate in contactVariants) {
 
-        val filtered = words.filterNot {
-            it in commandWords
-        }
-
-        return normalize(
-            (if (filtered.isNotEmpty()) filtered else words)
-                .joinToString(" ")
-        )
-    }
-
-    private fun forms(value: String): Set<String> {
-
-        val output = linkedSetOf<String>()
-
-        fun addForm(form: String) {
-
-            val normalized = normalize(form)
-
-            if (normalized.isBlank()) return
-
-            output.add(normalized)
-
-            // Common Hindi transliteration spelling variation.
-            val reduced = normalized.split(" ").joinToString(" ") { word ->
-                if (word.length > 3 && word.endsWith("a")) {
-                    word.dropLast(1)
-                } else {
-                    word
+                if (compareTokens(query, candidate) == 100) {
+                    return 100
                 }
             }
-
-            if (reduced.isNotBlank()) {
-                output.add(reduced)
-            }
         }
 
-        addForm(value)
-
-        providers.forEach { provider ->
-
-            runCatching {
-                addForm(provider.toLatin(value))
-            }
-
-            runCatching {
-                addForm(provider.fromLatin(value))
-            }
-        }
-
-        return output
+        return 0
     }
 
-    private fun score(query: String, candidate: String): Int {
+    /**
+     * Matches every meaningful query word against the contact.
+     *
+     * A single query word may match multiple adjacent tokens
+     * produced by ICU transliteration.
+     *
+     * Example:
+     * Query:   [mummy]
+     * Contact: [mam, mi]
+     *
+     * "mummy" can match "mam" + "mi".
+     *
+     * Additional contact words are allowed, but every query
+     * word must match.
+     */
+    private fun compareTokens(
+        queryTokens: List<String>,
+        contactTokens: List<String>
+    ): Int {
 
-        if (query.isBlank() || candidate.isBlank()) return 0
-
-        if (query == candidate) return 100
-
-        if (candidate.startsWith(query)) return 98
-
-        if (candidate.contains(query)) return 95
-
-        val queryWords = query.split(" ").filter { it.isNotBlank() }
-        val candidateWords = candidate.split(" ").filter { it.isNotBlank() }
-
-        if (queryWords.isEmpty() || candidateWords.isEmpty()) return 0
-
-        // Every query word must match a contact word.
-        val wordScores = queryWords.map { queryWord ->
-
-            candidateWords.maxOfOrNull { candidateWord ->
-                wordScore(queryWord, candidateWord)
-            } ?: 0
+        if (queryTokens.isEmpty() || contactTokens.isEmpty()) {
+            return 0
         }
 
-        if (wordScores.any { it < 55 }) return 0
+        val uniqueQueryTokens = queryTokens.distinct()
 
-        return wordScores.average().toInt()
-    }
-
-    private fun wordScore(query: String, candidate: String): Int {
-
-        if (query == candidate) return 100
-
-        if (candidate.startsWith(query)) return 95
-
-        if (candidate.contains(query)) return 90
-
-        if (query.length < 4 || candidate.length < 4) return 0
-
-        val distance = levenshtein(query, candidate)
-        val maxLength = maxOf(query.length, candidate.length)
-
-        val similarity = 1.0 - distance.toDouble() / maxLength
-
-        return if (similarity >= 0.72) {
-            (similarity * 85).toInt()
+        return if (
+            matchQueryTokens(
+                queryTokens = uniqueQueryTokens,
+                contactTokens = contactTokens,
+                queryIndex = 0,
+                contactStartIndex = 0
+            )
+        ) {
+            100
         } else {
             0
         }
     }
 
-    private fun normalize(value: String): String {
+    private fun matchQueryTokens(
+        queryTokens: List<String>,
+        contactTokens: List<String>,
+        queryIndex: Int,
+        contactStartIndex: Int
+    ): Boolean {
 
-        return value
-            .lowercase(Locale.ROOT)
-            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        if (queryIndex >= queryTokens.size) {
+            return true
+        }
+
+        if (contactStartIndex >= contactTokens.size) {
+            return false
+        }
+
+        val queryToken = queryTokens[queryIndex]
+
+        // Allow one query token to match up to four adjacent
+        // transliteration tokens.
+        val maximumGroupSize = minOf(
+            4,
+            contactTokens.size - contactStartIndex
+        )
+
+        // Try later contact positions too, allowing extra words
+        // in the saved contact name.
+        for (startIndex in contactStartIndex until contactTokens.size) {
+
+            val available = minOf(
+                4,
+                contactTokens.size - startIndex
+            )
+
+            for (groupSize in 1..available) {
+
+                val combinedCandidate = contactTokens
+                    .subList(startIndex, startIndex + groupSize)
+                    .joinToString("")
+
+                if (
+                    tokensMatch(
+                        queryToken,
+                        combinedCandidate
+                    )
+                ) {
+
+                    if (
+                        matchQueryTokens(
+                            queryTokens = queryTokens,
+                            contactTokens = contactTokens,
+                            queryIndex = queryIndex + 1,
+                            contactStartIndex = startIndex + groupSize
+                        )
+                    ) {
+                        return true
+                    }
+                }
+            }
+        }
+
+        return false
     }
 
-    private fun levenshtein(a: String, b: String): Int {
+    private fun tokensMatch(
+        query: String,
+        candidate: String
+    ): Boolean {
 
-        if (a.length > b.length) {
-            return levenshtein(b, a)
+        if (query.isBlank() || candidate.isBlank()) {
+            return false
         }
 
-        var previous = IntArray(a.length + 1) { it }
+        if (query == candidate) return true
 
-        for (j in b.indices) {
+        return PhoneticNormalizer.matches(
+            query,
+            candidate
+        )
+    }
 
-            val current = IntArray(a.length + 1)
-            current[0] = j + 1
+    /**
+     * Creates original-script and transliterated variants.
+     */
+    private fun createVariants(
+        value: String
+    ): List<List<String>> {
 
-            for (i in a.indices) {
+        val variants = linkedSetOf<List<String>>()
 
-                val cost = if (a[i] == b[j]) 0 else 1
+        val originalTokens = cleanTokens(value)
 
-                current[i + 1] = minOf(
-                    current[i] + 1,
-                    previous[i + 1] + 1,
-                    previous[i] + cost
-                )
+        if (originalTokens.isNotEmpty()) {
+            variants.add(originalTokens)
+        }
+
+        providers.forEach { provider ->
+
+            val converted = runCatching {
+                provider.toLatin(value)
+            }.getOrDefault(value)
+
+            val latinTokens = cleanTokens(converted)
+
+            if (latinTokens.isNotEmpty()) {
+
+                variants.add(latinTokens)
+
+                // Alternative without the final inherent vowel.
+                val schwaReduced = latinTokens.map { token ->
+                    if (
+                        token.length > 3 &&
+                        token.endsWith("a")
+                    ) {
+                        token.dropLast(1)
+                    } else {
+                        token
+                    }
+                }
+
+                if (schwaReduced.isNotEmpty()) {
+                    variants.add(schwaReduced)
+                }
             }
-
-            previous = current
         }
 
-        return previous[a.length]
+        return variants.toList()
+    }
+
+    /**
+     * Removes commands and grammatical connectors.
+     * Preserves all meaningful contact-name words.
+     */
+    private fun cleanTokens(value: String): List<String> {
+
+        val normalized = LanguageRegistry.normalize(value)
+
+        if (normalized.isBlank()) return emptyList()
+
+        return normalized
+            .split(" ")
+            .filter { it.isNotBlank() }
+            .filterNot { word ->
+                word in commandWords ||
+                    word in relationshipWords
+            }
     }
 }

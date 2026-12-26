@@ -1,4 +1,3 @@
-
 package com.voicecontact.app
 
 import android.Manifest
@@ -6,14 +5,22 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Bundle
 import android.os.Build
+import android.os.Bundle
 import android.speech.SpeechRecognizer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,11 +36,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -43,36 +55,29 @@ import com.voicecontact.app.language.LanguageRegistry
 import com.voicecontact.app.search.ContactMatcher
 import com.voicecontact.app.speech.VoiceRecognitionManager
 
-class MainActivity : ComponentActivity() {
+private val BrandBlue = Color(0xFF0754D8)
+private val DeepBlue = Color(0xFF073B91)
+private val PaleBlue = Color(0xFFEAF2FF)
+private val PageBackground = Color(0xFFF5F8FE)
+private val CallGreen = Color(0xFF16834A)
 
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        setContent {
-            VoiceContactRoot()
-        }
+        setContent { VoiceContactRoot() }
     }
 }
 
-/**
- * Android 12 and later display the native system splash screen from the theme.
- * Earlier Android versions use this Compose splash screen as a fallback.
- */
+/** Android 12+ uses the native theme splash; older versions use this Compose fallback. */
 @Composable
 private fun VoiceContactRoot() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
         var showSplash by remember { mutableStateOf(true) }
-
         LaunchedEffect(Unit) {
             kotlinx.coroutines.delay(1100)
             showSplash = false
         }
-
-        if (showSplash) {
-            VoiceContactSplashScreen()
-        } else {
-            VoiceContactApp()
-        }
+        if (showSplash) VoiceContactSplashScreen() else VoiceContactApp()
     } else {
         VoiceContactApp()
     }
@@ -80,33 +85,32 @@ private fun VoiceContactRoot() {
 
 @Composable
 private fun VoiceContactSplashScreen() {
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF4F8FF)
-    ) {
+    Surface(modifier = Modifier.fillMaxSize(), color = PageBackground) {
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Image(
-                painter = painterResource(id = com.voicecontact.app.R.drawable.voice_contact_logo),
+                painter = painterResource(id = R.drawable.voice_contact_logo),
                 contentDescription = "Voice Contact logo",
                 modifier = Modifier.size(184.dp)
             )
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(Modifier.height(22.dp))
             Text(
                 text = "Voice Contact",
-                color = Color(0xFF073B91),
+                color = DeepBlue,
                 fontSize = 32.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = "Speak  •  Search  •  Call",
                 color = Color(0xFF315D9B),
                 fontSize = 18.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -115,157 +119,69 @@ private fun VoiceContactSplashScreen() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VoiceContactApp() {
-
     val context = LocalContext.current
 
     var contactsGranted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_CONTACTS
-            ) == PackageManager.PERMISSION_GRANTED
-        )
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED)
     }
-
     var audioGranted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-        )
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     }
-
     var callPhoneGranted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.CALL_PHONE
-            ) == PackageManager.PERMISSION_GRANTED
-        )
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED)
     }
+    var contacts by remember { mutableStateOf<List<Contact>>(emptyList()) }
+    var recognizedText by remember { mutableStateOf("") }
+    var manualQuery by remember { mutableStateOf("") }
+    var detectedLanguage by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("Tap the microphone or type a contact name.") }
+    var isListening by remember { mutableStateOf(false) }
+    var permissionAsked by remember { mutableStateOf(false) }
+    var selectedContactForCall by remember { mutableStateOf<Contact?>(null) }
+    var pendingCallNumber by remember { mutableStateOf<String?>(null) }
 
-    var contacts by remember {
-        mutableStateOf<List<Contact>>(emptyList())
-    }
+    val effectiveQuery = manualQuery.ifBlank { recognizedText }
 
-    var recognizedText by remember {
-        mutableStateOf("")
-    }
-
-    var manualQuery by remember {
-        mutableStateOf("")
-    }
-
-    var detectedLanguage by remember {
-        mutableStateOf("")
-    }
-
-    var status by remember {
-        mutableStateOf("Tap the microphone or type a contact name.")
-    }
-
-    var isListening by remember {
-        mutableStateOf(false)
-    }
-
-    var permissionAsked by remember {
-        mutableStateOf(false)
-    }
-
-    var selectedContactForCall by remember {
-        mutableStateOf<Contact?>(null)
-    }
-
-    var pendingCallNumber by remember {
-        mutableStateOf<String?>(null)
-    }
-
-    val effectiveQuery = manualQuery.ifBlank {
-        recognizedText
-    }
-
-    // Launch a direct phone call.
     fun launchDirectCall(number: String) {
-
         if (number.isBlank()) {
             status = "This contact does not have a valid phone number."
             return
         }
-
         try {
-
-            context.startActivity(
-                Intent(
-                    Intent.ACTION_CALL,
-                    Uri.fromParts("tel", number, null)
-                )
-            )
-
+            context.startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null)))
         } catch (e: SecurityException) {
-
             status = "Phone permission is required to make calls."
-
         } catch (e: ActivityNotFoundException) {
-
             status = "Unable to start a phone call on this device."
-
         } catch (e: Exception) {
-
-            status = "Unable to make the call: ${e.localizedMessage}"
+            status = "Unable to make the call: ${e.localizedMessage ?: "Please try again."}"
         }
     }
 
-    // Request all three permissions.
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
+        contactsGranted = result[Manifest.permission.READ_CONTACTS] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        audioGranted = result[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        callPhoneGranted = result[Manifest.permission.CALL_PHONE] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
 
-        contactsGranted =
-            result[Manifest.permission.READ_CONTACTS] == true ||
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.READ_CONTACTS
-                ) == PackageManager.PERMISSION_GRANTED
-
-        audioGranted =
-            result[Manifest.permission.RECORD_AUDIO] == true ||
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-
-        callPhoneGranted =
-            result[Manifest.permission.CALL_PHONE] == true ||
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.CALL_PHONE
-                ) == PackageManager.PERMISSION_GRANTED
-
-        // If a call was waiting for permission, start it now.
         val numberToCall = pendingCallNumber
-
         if (callPhoneGranted && !numberToCall.isNullOrBlank()) {
-
             pendingCallNumber = null
             launchDirectCall(numberToCall)
-
         } else if (!callPhoneGranted && !numberToCall.isNullOrBlank()) {
-
             pendingCallNumber = null
             status = "Phone permission denied. Please allow it in app settings."
         }
     }
 
-    // Request missing permissions when the app starts.
     LaunchedEffect(Unit) {
-
         if (!permissionAsked) {
-
             permissionAsked = true
-
             if (!contactsGranted || !audioGranted || !callPhoneGranted) {
-
                 permissionLauncher.launch(
                     arrayOf(
                         Manifest.permission.READ_CONTACTS,
@@ -277,110 +193,55 @@ private fun VoiceContactApp() {
         }
     }
 
-    // Load contacts.
-    val repository = remember {
-        AndroidContactsRepository(context)
-    }
-
+    val repository = remember { AndroidContactsRepository(context) }
     LaunchedEffect(contactsGranted) {
-
         if (contactsGranted) {
-
             contacts = repository.loadContacts()
-
             status = if (contacts.isEmpty()) {
                 "No contacts with phone numbers were found."
             } else {
                 "Ready. ${contacts.size} contacts available."
             }
-
         } else {
-
             contacts = emptyList()
         }
     }
 
-    // Language providers and matching engine.
-    val languageProviders = remember {
-        LanguageRegistry.defaultProviders()
-    }
-
-    val matcher = remember(languageProviders) {
-        ContactMatcher(languageProviders)
-    }
-
+    val languageProviders = remember { LanguageRegistry.defaultProviders() }
+    val matcher = remember(languageProviders) { ContactMatcher(languageProviders) }
     val hindiProvider = remember(languageProviders) {
-        languageProviders.firstOrNull {
-            it.languageTag.startsWith("hi")
-        }
+        languageProviders.firstOrNull { it.languageTag.startsWith("hi") }
     }
-
-    // Search contacts.
     val results = remember(contacts, effectiveQuery) {
-
-        if (effectiveQuery.isBlank()) {
-            emptyList()
-        } else {
-            matcher.search(
-                rawQuery = effectiveQuery,
-                contacts = contacts,
-                limit = 10
-            )
-        }
+        if (effectiveQuery.isBlank()) emptyList()
+        else matcher.search(rawQuery = effectiveQuery, contacts = contacts, limit = 10)
     }
 
-    // Bilingual search display.
-    val containsHindi = effectiveQuery.any {
-        it in '\u0900'..'\u097F'
-    }
+    val containsHindi = effectiveQuery.any { it in '\u0900'..'\u097F' }
+    val romanSearchText = if (containsHindi) hindiProvider?.toLatin(effectiveQuery).orEmpty() else effectiveQuery
+    val hindiSearchText = if (containsHindi) effectiveQuery else hindiProvider?.fromLatin(effectiveQuery).orEmpty()
 
-    val romanSearchText = if (containsHindi) {
-        hindiProvider?.toLatin(effectiveQuery).orEmpty()
-    } else {
-        effectiveQuery
-    }
-
-    val hindiSearchText = if (containsHindi) {
-        effectiveQuery
-    } else {
-        hindiProvider?.fromLatin(effectiveQuery).orEmpty()
-    }
-
-    // Voice recognition manager.
     val speechManager = remember {
-
         VoiceRecognitionManager(
             context = context,
-
             onReady = {
                 isListening = true
                 status = "Listening... Speak now."
             },
-
             onPartial = { partial ->
-
                 if (partial.isNotBlank()) {
                     manualQuery = ""
                     recognizedText = partial
                 }
             },
-
             onResult = { text, language ->
-
                 isListening = false
                 manualQuery = ""
                 recognizedText = text
                 detectedLanguage = language.orEmpty()
-
-                status = if (text.isBlank()) {
-                    "I couldn't understand. Please try again."
-                } else {
-                    "Select the correct contact."
-                }
+                status = if (text.isBlank()) "I couldn't understand. Please try again." else "Select the correct contact."
             },
-
             onError = { message ->
-
                 isListening = false
                 status = message
             }
@@ -388,586 +249,616 @@ private fun VoiceContactApp() {
     }
 
     DisposableEffect(speechManager) {
-        onDispose {
-            speechManager.destroy()
-        }
+        onDispose { speechManager.destroy() }
     }
 
-    // Make a call, requesting permission if necessary.
     fun placeCall(number: String) {
-
-        callPhoneGranted =
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.CALL_PHONE
-            ) == PackageManager.PERMISSION_GRANTED
-
+        callPhoneGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         if (callPhoneGranted) {
-
             launchDirectCall(number)
-
         } else {
-
             pendingCallNumber = number
-
-            permissionLauncher.launch(
-                arrayOf(Manifest.permission.CALL_PHONE)
-            )
+            permissionLauncher.launch(arrayOf(Manifest.permission.CALL_PHONE))
         }
     }
+
+    val fontScale = LocalDensity.current.fontScale
+    val largeTextMode = fontScale >= 1.25f
 
     MaterialTheme(
         colorScheme = lightColorScheme(
-            primary = Color(0xFF176B3A),
+            primary = BrandBlue,
+            onPrimary = Color.White,
             secondary = Color(0xFF315D9B),
-            background = Color(0xFFF7F8FA)
+            tertiary = CallGreen,
+            background = PageBackground,
+            surface = Color.White,
+            primaryContainer = PaleBlue,
+            secondaryContainer = Color(0xFFEFF5FF)
         )
     ) {
-
-        Scaffold(
-
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Image(
-                                painter = painterResource(
-                                    id = com.voicecontact.app.R.drawable.voice_contact_logo
-                                ),
-                                contentDescription = "Voice Contact logo",
-                                modifier = Modifier.size(42.dp)
-                            )
-                            Text(
-                                text = "Voice Contact",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 23.sp,
-                                color = Color.White
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color(0xFF0754D8),
-                        titleContentColor = Color.White
-                    )
-                )
-            }
-
-        ) { padding ->
-
-            // One scrollable list for the entire screen.
+        Scaffold(containerColor = PageBackground) { padding ->
             LazyColumn(
-
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
                     .imePadding(),
-
                 contentPadding = PaddingValues(
-                    horizontal = 20.dp,
-                    vertical = 12.dp
+                    start = if (largeTextMode) 14.dp else 18.dp,
+                    end = if (largeTextMode) 14.dp else 18.dp,
+                    top = 12.dp,
+                    bottom = 24.dp
                 ),
-
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-
+                verticalArrangement = Arrangement.spacedBy(if (largeTextMode) 14.dp else 12.dp)
             ) {
+                item(key = "brand_header") {
+                    BrandHeader(largeTextMode = largeTextMode)
+                }
 
-                // Header and search controls.
-                item(key = "search_header") {
-
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-
-                        Text(
-                            text = "Who would you like to call?",
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Text(
-                            text = "नाम बोलें  •  Speak a name",
-                            fontSize = 19.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Spacer(Modifier.height(10.dp))
-
-                        FilledIconButton(
-
-                            onClick = {
-
-                                recognizedText = ""
-                                manualQuery = ""
-                                detectedLanguage = ""
-
-                                if (!contactsGranted || !audioGranted) {
-
-                                    permissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.READ_CONTACTS,
-                                            Manifest.permission.RECORD_AUDIO
-                                        )
-                                    )
-
-                                } else if (
-                                    SpeechRecognizer.isRecognitionAvailable(context)
-                                ) {
-
-                                    speechManager.startListening()
-
-                                } else {
-
-                                    status =
-                                        "Speech recognition is not available on this phone."
-                                }
-                            },
-
-                            modifier = Modifier.size(116.dp),
-
-                            shape = CircleShape,
-
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = if (isListening) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                }
-                            )
-
-                        ) {
-
-                            Icon(
-                                imageVector = Icons.Filled.Mic,
-                                contentDescription = "Start voice search",
-                                modifier = Modifier.size(58.dp)
-                            )
-                        }
-
-                        Text(
-                            text = if (isListening) {
-                                "Listening..."
+                item(key = "voice_search_card") {
+                    VoiceSearchCard(
+                        isListening = isListening,
+                        largeTextMode = largeTextMode,
+                        onStartListening = {
+                            recognizedText = ""
+                            manualQuery = ""
+                            detectedLanguage = ""
+                            if (!contactsGranted || !audioGranted) {
+                                permissionLauncher.launch(
+                                    arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.RECORD_AUDIO)
+                                )
+                            } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                                speechManager.startListening()
                             } else {
-                                "Tap to Speak"
-                            },
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                                status = "Speech recognition is not available on this phone."
+                            }
+                        }
+                    )
+                }
 
+                item(key = "manual_search") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionHeading(title = "Search by name", subtitle = "नाम से खोजें")
                         OutlinedTextField(
-
                             value = manualQuery,
-
                             onValueChange = {
                                 manualQuery = it
                                 recognizedText = ""
                                 detectedLanguage = ""
-
                                 status = if (it.isBlank()) {
-                                    "Type a contact name or speak using the microphone."
+                                    "Tap the microphone or type a contact name."
                                 } else {
                                     "Searching contacts..."
                                 }
                             },
-
                             modifier = Modifier.fillMaxWidth(),
-
-                            singleLine = true,
-
-                            shape = RoundedCornerShape(14.dp),
-
-                            placeholder = {
-                                Text("Type contact name...")
-                            },
-
+                            singleLine = false,
+                            minLines = 1,
+                            maxLines = 2,
+                            shape = RoundedCornerShape(18.dp),
+                            placeholder = { Text("Type contact name / नाम लिखें") },
                             leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = "Search contacts"
-                                )
+                                Icon(Icons.Default.Search, contentDescription = "Search contacts")
                             },
-
                             trailingIcon = {
-
                                 if (manualQuery.isNotEmpty()) {
-
-                                    IconButton(
-                                        onClick = {
-                                            manualQuery = ""
-                                            recognizedText = ""
-                                            detectedLanguage = ""
-                                            status =
-                                                "Tap the microphone or type a contact name."
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Clear,
-                                            contentDescription = "Clear search"
-                                        )
+                                    IconButton(onClick = {
+                                        manualQuery = ""
+                                        recognizedText = ""
+                                        detectedLanguage = ""
+                                        status = "Tap the microphone or type a contact name."
+                                    }) {
+                                        Icon(Icons.Default.Clear, contentDescription = "Clear search")
                                     }
                                 }
-                            }
-                        )
-
-                        Text(
-                            text = "Contacts loaded: ${contacts.size} | " +
-                                "Matches: ${results.size}",
-                            modifier = Modifier.fillMaxWidth(),
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.primary
+                            },
+                            textStyle = MaterialTheme.typography.bodyLarge
                         )
                     }
                 }
 
-                // Bilingual search information.
+                item(key = "summary_chips") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        InfoPill(text = "${contacts.size} contacts", modifier = Modifier.weight(1f))
+                        InfoPill(text = "${results.size} matches", modifier = Modifier.weight(1f))
+                    }
+                }
+
                 if (effectiveQuery.isNotBlank()) {
-
                     item(key = "bilingual_search") {
-
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor =
-                                    MaterialTheme.colorScheme.secondaryContainer
-                            )
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF2FF)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD5E4FF))
                         ) {
-
                             Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-
                                 Text(
-                                    text = "Searching contacts / संपर्क खोज रहे हैं",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
+                                    "Searching contacts / संपर्क खोज रहे हैं",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DeepBlue
                                 )
-
-                                Text(
-                                    text = "Romanized text: $romanSearchText",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-
-                                Text(
-                                    text = "हिंदी: $hindiSearchText",
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-
+                                Text("Romanized: $romanSearchText", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                Text("हिंदी: $hindiSearchText", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                                 if (detectedLanguage.isNotBlank()) {
-
-                                    Text(
-                                        text = "Detected language: $detectedLanguage",
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Text("Detected language: $detectedLanguage", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                     }
                 }
 
-                // Matching contacts heading.
                 item(key = "matching_heading") {
-
-                    Text(
-                        text = "Matching contacts (${results.size})",
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                // Permission and empty states.
-                if (!contactsGranted) {
-
-                    item(key = "permission_message") {
-
-                        PermissionMessage(
-                            message = "Please grant contacts permission.",
-                            onGrant = {
-                                permissionLauncher.launch(
-                                    arrayOf(Manifest.permission.READ_CONTACTS)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Your contacts", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("सही संपर्क चुनें", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (effectiveQuery.isNotBlank()) {
+                            Surface(color = PaleBlue, shape = CircleShape) {
+                                Text(
+                                    "${results.size}",
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    color = DeepBlue,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleMedium
                                 )
                             }
-                        )
-                    }
-
-                } else if (effectiveQuery.isBlank()) {
-
-                    item(key = "empty_search") {
-
-                        Text(
-                            text = "Tap the microphone or type a contact name to search.",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp),
-                            textAlign = TextAlign.Center,
-                            fontSize = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                } else if (results.isEmpty()) {
-
-                    item(key = "no_results") {
-
-                        Text(
-                            text = "No matching contacts found.",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp),
-                            textAlign = TextAlign.Center,
-                            fontSize = 17.sp
-                        )
-                    }
-
-                } else {
-
-                    // Contact cards.
-                    items(
-                        items = results,
-                        key = { result ->
-                            result.contact.id
                         }
-                    ) { result ->
+                    }
+                }
 
+                if (!contactsGranted) {
+                    item(key = "permission_message") {
+                        PermissionMessage(
+                            message = "Please allow access to contacts so Voice Contact can find people to call.",
+                            onGrant = { permissionLauncher.launch(arrayOf(Manifest.permission.READ_CONTACTS)) }
+                        )
+                    }
+                } else if (effectiveQuery.isBlank()) {
+                    item(key = "empty_search") {
+                        EmptyState(
+                            title = "Ready when you are",
+                            message = "Tap the microphone and say a name, or type in the search box above.",
+                            hindiMessage = "माइक दबाएँ और नाम बोलें।"
+                        )
+                    }
+                } else if (results.isEmpty()) {
+                    item(key = "no_results") {
+                        EmptyState(
+                            title = "No matching contacts found",
+                            message = "Try another spelling, speak the name again, or search using a shorter name.",
+                            hindiMessage = "कृपया दूसरा नाम आज़माएँ।"
+                        )
+                    }
+                } else {
+                    items(items = results, key = { it.contact.id }) { result ->
                         ContactRow(
                             contact = result.contact,
                             onCall = {
-
                                 val contact = result.contact
-
-                                if (contact.numbers.size == 1) {
-
-                                    placeCall(contact.numbers.first())
-
-                                } else {
-
-                                    selectedContactForCall = contact
-                                }
+                                if (contact.numbers.size == 1) placeCall(contact.numbers.first())
+                                else selectedContactForCall = contact
                             }
                         )
                     }
                 }
 
-                // Status and privacy information.
-                item(key = "bottom_status") {
-
+                item(key = "status_privacy") {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(14.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE3EAF5))
+                        ) {
+                            Text(
+                                status,
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                         Text(
-                            text = status,
-                            fontSize = 14.sp,
+                            "Your contacts stay on this device. / आपके संपर्क इसी फोन में रहते हैं।",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
-                        )
-
-                        Spacer(Modifier.height(6.dp))
-
-                        Text(
-                            text = "Your contacts stay on this device.",
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
         }
 
-        // Multiple phone number selection.
         selectedContactForCall?.let { contact ->
-
             AlertDialog(
-
-                onDismissRequest = {
-                    selectedContactForCall = null
-                },
-
+                onDismissRequest = { selectedContactForCall = null },
                 title = {
-                    Text("Choose number for ${contact.displayName}")
+                    Text(
+                        text = "Choose number for ${contact.displayName}",
+                        style = MaterialTheme.typography.titleLarge
+                    )
                 },
-
                 text = {
-
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         contact.numbers.forEach { number ->
-
                             OutlinedButton(
-
                                 onClick = {
-
                                     selectedContactForCall = null
                                     placeCall(number)
                                 },
-
-                                modifier = Modifier.fillMaxWidth()
-
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                                shape = RoundedCornerShape(14.dp)
                             ) {
+                                Text(number, style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { selectedContactForCall = null }) {
+                        Text("Cancel", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            )
+        }
+    }
+}
 
+@Composable
+private fun BrandHeader(largeTextMode: Boolean) {
+    val fontScale = LocalDensity.current.fontScale
+    val verticalHeader = largeTextMode || fontScale >= 1.45f
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = BrandBlue),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+    ) {
+        if (verticalHeader) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.voice_contact_logo),
+                    contentDescription = "Voice Contact logo",
+                    modifier = Modifier.size(64.dp)
+                )
+                Text(
+                    "Voice Contact",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    "Speak  •  Search  •  Call",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White.copy(alpha = 0.92f),
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.voice_contact_logo),
+                    contentDescription = "Voice Contact logo",
+                    modifier = Modifier.size(58.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Voice Contact",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        "Speak  •  Search  •  Call",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.92f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceSearchCard(
+    isListening: Boolean,
+    largeTextMode: Boolean,
+    onStartListening: () -> Unit
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "mic-pulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(animation = tween(850), repeatMode = RepeatMode.Reverse),
+        label = "mic-pulse-scale"
+    )
+    val buttonScale by animateFloatAsState(
+        targetValue = if (isListening) pulseScale else 1f,
+        animationSpec = tween(250),
+        label = "mic-button-scale"
+    )
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE3ECFA))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(if (largeTextMode) 16.dp else 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                "Who would you like to call?",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                color = DeepBlue
+            )
+            Text(
+                "किससे बात करनी है?",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Box(
+                modifier = Modifier.padding(vertical = 6.dp).size(if (largeTextMode) 116.dp else 124.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isListening) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(Color(0x1F0754D8))
+                    )
+                }
+                FilledIconButton(
+                    onClick = onStartListening,
+                    modifier = Modifier
+                        .size(if (largeTextMode) 100.dp else 108.dp)
+                        .graphicsLayer(scaleX = buttonScale, scaleY = buttonScale),
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = if (isListening) Color(0xFFD93636) else BrandBlue,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Mic,
+                        contentDescription = if (isListening) "Listening" else "Start voice search",
+                        modifier = Modifier.size(if (largeTextMode) 48.dp else 52.dp)
+                    )
+                }
+            }
+            Text(
+                if (isListening) "Listening… बोलिए" else "Tap to Speak  •  बोलने के लिए दबाएँ",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (isListening) Color(0xFFC62828) else BrandBlue,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                if (isListening) "Say the contact name clearly" else "You can also type the name below",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionHeading(title: String, subtitle: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun InfoPill(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        color = PaleBlue,
+        shape = RoundedCornerShape(50),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD9E7FF))
+    ) {
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = DeepBlue,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun EmptyState(title: String, message: String, hindiMessage: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE3EAF5))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(color = PaleBlue, shape = CircleShape, modifier = Modifier.size(52.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Search, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(27.dp))
+                }
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Text(hindiMessage, style = MaterialTheme.typography.bodyMedium, color = DeepBlue, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun PermissionMessage(message: String, onGrant: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+            Button(onClick = onGrant, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Icon(Icons.Default.Settings, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Grant permissions", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactRow(contact: Contact, onCall: () -> Unit) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val stacked = fontScale >= 1.25f || maxWidth < 340.dp
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5ECF6))
+        ) {
+            if (stacked) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ContactAvatar(contact.displayName, size = 56.dp)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                contact.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                contact.numbers.firstOrNull().orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (contact.numbers.size > 1) {
                                 Text(
-                                    text = number,
-                                    fontSize = 18.sp
+                                    "+${contact.numbers.size - 1} more number(s)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
-                },
-
-                confirmButton = {
-
-                    TextButton(
-                        onClick = {
-                            selectedContactForCall = null
-                        }
+                    Button(
+                        onClick = onCall,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CallGreen)
                     ) {
-                        Text("Cancel")
+                        Icon(Icons.Default.Call, contentDescription = null)
+                        Spacer(Modifier.width(9.dp))
+                        Text("Call ${contact.displayName}", style = MaterialTheme.typography.titleSmall, maxLines = 2)
                     }
                 }
-            )
-        }
-    }
-}
-
-@Composable
-private fun PermissionMessage(
-    message: String,
-    onGrant: () -> Unit
-) {
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-
-        Text(
-            text = message,
-            fontSize = 18.sp,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        Button(onClick = onGrant) {
-
-            Icon(
-                imageVector = Icons.Default.Settings,
-                contentDescription = null
-            )
-
-            Spacer(Modifier.width(6.dp))
-
-            Text("Grant permissions")
-        }
-    }
-}
-
-@Composable
-private fun ContactRow(
-    contact: Contact,
-    onCall: () -> Unit
-) {
-
-    Card(
-
-        modifier = Modifier.fillMaxWidth(),
-
-        shape = RoundedCornerShape(16.dp),
-
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = 2.dp
-        )
-
-    ) {
-
-        Row(
-
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-
-            verticalAlignment = Alignment.CenterVertically
-
-        ) {
-
-            Surface(
-
-                shape = CircleShape,
-
-                color = MaterialTheme.colorScheme.primaryContainer,
-
-                modifier = Modifier.size(48.dp)
-
-            ) {
-
-                Box(
-                    contentAlignment = Alignment.Center
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-
-                    Text(
-                        text = contact.displayName.firstOrNull()?.uppercase() ?: "?",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    ContactAvatar(contact.displayName, size = 52.dp)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            contact.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            contact.numbers.firstOrNull().orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (contact.numbers.size > 1) {
+                            Text(
+                                "+${contact.numbers.size - 1} more number(s)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    FilledIconButton(
+                        onClick = onCall,
+                        modifier = Modifier.size(56.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = CallGreen,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(Icons.Default.Call, contentDescription = "Call ${contact.displayName}", modifier = Modifier.size(27.dp))
+                    }
                 }
             }
+        }
+    }
+}
 
-            Spacer(Modifier.width(12.dp))
-
-            Column(
-                modifier = Modifier.weight(1f)
-            ) {
-
-                Text(
-                    text = contact.displayName,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                Text(
-                    text = contact.numbers.firstOrNull().orEmpty(),
-                    fontSize = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                if (contact.numbers.size > 1) {
-
-                    Text(
-                        text = "+${contact.numbers.size - 1} more number(s)",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            FilledIconButton(
-
-                onClick = onCall,
-
-                modifier = Modifier.size(54.dp)
-
-            ) {
-
-                Icon(
-                    imageVector = Icons.Default.Call,
-                    contentDescription = "Call ${contact.displayName} directly",
-                    modifier = Modifier.size(28.dp)
-                )
-            }
+@Composable
+private fun ContactAvatar(name: String, size: androidx.compose.ui.unit.Dp) {
+    Surface(
+        shape = CircleShape,
+        color = PaleBlue,
+        modifier = Modifier.size(size).border(1.dp, Color(0xFFD7E5FF), CircleShape)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = name.firstOrNull()?.uppercase() ?: "?",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = DeepBlue
+            )
         }
     }
 }

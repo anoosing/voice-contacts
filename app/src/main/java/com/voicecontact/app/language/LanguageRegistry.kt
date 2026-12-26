@@ -1,3 +1,4 @@
+
 package com.voicecontact.app.language
 
 import android.icu.text.Transliterator
@@ -26,7 +27,9 @@ class IcuScriptLanguageProvider(
     }.getOrNull()
 
     override fun toLatin(text: String): String {
-        val converted = transliterator?.transliterate(text)
+
+        val converted = transliterator
+            ?.transliterate(text)
             ?.replace("ś", "sh")
             ?.replace("ṣ", "sh")
             ?: text
@@ -38,7 +41,6 @@ class IcuScriptLanguageProvider(
         return reverseTransliterator?.transliterate(text) ?: text
     }
 }
-
 
 class EnglishLanguageProvider : LanguageProvider {
 
@@ -65,8 +67,10 @@ object LanguageRegistry {
 
     fun normalize(text: String): String = text
         .lowercase(Locale.ROOT)
-        .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+        .replace(
+            Regex("[^\\p{L}\\p{M}\\p{N}\\s]"),
+            " "
+        )
         .replace(Regex("\\s+"), " ")
         .trim()
 }
-
