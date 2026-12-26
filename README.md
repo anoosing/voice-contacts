@@ -1,72 +1,83 @@
-# Voice Contact — Android Voice Search & Dialer
+# Voice Contact — Android Voice Search for Contacts
 
-**Find and call Android contacts by speaking their names.** Voice Contact is an open-source Kotlin Android app with voice and typed contact search, Hindi and English recognition workflows, transliteration-aware matching, and direct calling after the user selects a contact.
+**Find a person in your phone contacts by speaking their name. Review the match, then call.**
 
-[Download the latest APK](https://github.com/anoosing/voice-contacts/releases/latest) · [Source code](https://github.com/anoosing/voice-contacts) · [Website](https://anoosing.github.io/voice-contacts/) · [Privacy policy](https://anoosing.github.io/voice-contacts/privacy.html)
+Voice Contact is an open-source Android app built with Kotlin and Jetpack Compose. It helps people search their address book by voice or text, with Hindi and English search support and script transliteration to help match names saved in different scripts.
 
-## What is Voice Contact?
+[**Download the latest APK**](https://github.com/anoosing/voice-contacts/releases/latest) · [Source code](https://github.com/anoosing/voice-contacts) · [Report a problem](https://github.com/anoosing/voice-contacts/issues)
 
-Voice Contact helps people find someone in their Android address book without having to type a name. Tap the microphone and say a contact's name, or type it into the search field. Review the matching contacts and tap the intended person to call.
+> Voice Contact is an independent project. It is not affiliated with Google or any phone manufacturer.
 
-The voice-first interface is useful for people who find typing difficult, including older adults, while manual search remains available.
+## For Android users
 
-## Features
+### What it does
 
-- **Voice search:** Find contacts by speaking a name.
-- **Hindi and English workflows:** Search using Devanagari or Latin-script names. Speech language detection and switching depend on the installed Android recognition provider.
-- **Transliteration-aware matching:** Compare supported script variants to help match names saved in a different script.
-- **Flexible contact matching:** Normalize case, spaces and punctuation; support partial, multi-word and approximate matches.
-- **Typed search:** Search contacts manually when speaking is inconvenient.
-- **Ranked results:** Show up to 10 matching contacts.
-- **Multiple phone numbers:** Choose which number to call when a contact has more than one.
-- **Direct calling:** Start a call only after the user selects a contact and, when needed, a phone number.
-- **Local-first contact access:** Read names and phone numbers through Android's Contacts Provider. The app does not require an account or its own application backend.
+- Search your Android contacts by speaking a name.
+- Type a name when you prefer manual search.
+- Search Hindi and English names, including Devanagari and Latin-script variants.
+- Match names using transliteration and name-token comparison.
+- Review matching contacts before placing a call.
+- Choose a phone number when a contact has multiple numbers.
+- Start a direct phone call after selecting a contact.
 
-## Download and install
+The app reads names and phone numbers from Android Contacts Provider. It does not require an account or a project-operated backend.
 
-1. Open [GitHub Releases](https://github.com/anoosing/voice-contacts/releases).
-2. Download the APK attached to the latest release.
+### Download and install
+
+1. Open the [latest Voice Contact release](https://github.com/anoosing/voice-contacts/releases/latest).
+2. Download the APK attached to the release.
 3. Open the downloaded APK on your Android phone.
-4. If Android asks, allow installation from that source, then follow the installer.
-5. Open Voice Contact and grant the permissions needed for contact search, voice input and calling.
+4. If Android asks, allow installation from the source you used, then continue installation.
 
-Android may show a warning when installing an APK downloaded outside Google Play. Only install releases from this repository if you trust the source.
+Only install APKs you trust. Android may show a warning because this APK is distributed outside Google Play.
 
-## How to use
+**Current release:** [0.0.1 — Initial Release](https://github.com/anoosing/voice-contacts/releases/tag/0.0.1)
 
-1. Open Voice Contact.
-2. Grant the requested Android permissions.
-3. Tap the microphone and speak a contact's name, or type the name.
-4. Review the matching contact results.
-5. Tap the correct contact. If multiple phone numbers are available, choose the number.
-6. Confirm any Android system prompts and continue the call.
+### Permissions
 
-The app does not place a call merely because a name was recognized; the user must select the contact.
+The current app implementation declares and requests these runtime permissions:
 
-## Build from source
+| Permission | Why it is used |
+|---|---|
+| `READ_CONTACTS` | Read contact names and phone numbers for search. |
+| `RECORD_AUDIO` | Capture speech when you use voice search. |
+| `CALL_PHONE` | Place a call directly after you select a contact and number. |
+
+The current first-launch permission flow requests contacts, microphone, and calling permissions together. This is documented as current behavior, not as a promise about a future release.
+
+### Privacy
+
+Contact lookup is performed on the device through Android's Contacts Provider; the app does not maintain a separate account or contact database. Android speech recognition is provided by the recognition service installed on your device. That service may process audio remotely depending on its provider, settings, and language model. See the [Privacy Policy](docs/PRIVACY.html).
+
+## For Android developers
+
+### Technology
+
+- Kotlin
+- Jetpack Compose and Material 3
+- Android SpeechRecognizer
+- Android Contacts Provider / ContactsContract
+- Android ICU transliteration
+- Runtime permissions and Android calling intents
 
 ### Requirements
 
 - Android Studio
-- Android SDK 36
 - JDK 17
+- Android SDK 36
 - Android Gradle Plugin 8.13.2
-- Gradle 8.13 (via the project Gradle wrapper)
+- Gradle 8.13 (Gradle wrapper is included)
 
-### Android Studio
+### Build from source
 
-1. Clone this repository:
-   ```bash
-   git clone https://github.com/anoosing/voice-contacts.git
-   ```
-2. Open the cloned project in Android Studio.
-3. Allow Gradle sync to finish and install any requested SDK components.
-4. Connect an Android device with USB debugging enabled, or use a suitable emulator.
-5. Select the `app` run configuration and click **Run**.
+Clone the repository:
 
-### Command line
+```bash
+git clone https://github.com/anoosing/voice-contacts.git
+cd voice-contacts
+```
 
-On macOS or Linux:
+Build the debug APK:
 
 ```bash
 ./gradlew assembleDebug
@@ -80,53 +91,59 @@ gradlew.bat assembleDebug
 
 The debug APK is generated at:
 
-```text
+```
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-For a distributable release APK, use Android Studio's **Build → Generate Signed Bundle / APK** and keep your signing key secure. Do not commit signing keys, passwords or private credentials to Git.
+To install on a connected device with USB debugging enabled:
 
-## Technology
+```bash
+./gradlew installDebug
+```
 
-- Kotlin
-- Android SDK
-- Jetpack Compose and Material 3
-- Android SpeechRecognizer
-- Android Contacts Provider / ContactsContract
-- Android ICU transliteration
-- Runtime permissions and Android direct-call intents
+Open the project directory in Android Studio if you prefer the IDE workflow. Let Gradle sync and install the Android SDK components requested by the project.
 
-## Permissions
+### Project structure
 
-| Android permission | Why the app needs it |
-|---|---|
-| `READ_CONTACTS` | Read contact names and phone numbers from the device address book. |
-| `RECORD_AUDIO` | Capture speech when the user starts voice search. |
-| `CALL_PHONE` | Initiate a phone call after the user selects a contact and number. |
+```
+app/src/main/
+├── AndroidManifest.xml
+└── java/com/voicecontact/app/
+    ├── MainActivity.kt
+    ├── contacts/
+    ├── language/
+    ├── search/
+    └── speech/
+```
 
-Permissions are controlled by Android. The app's voice-recognition service may be provided by the device manufacturer, Google, or another installed provider. Provider behavior and privacy practices are governed by that provider.
+### Language support and contributions
 
-## Languages and contact matching
+Hindi and English are the currently documented speech-search languages. The language-provider registry is structured to support additional transliteration providers, but transliteration support alone does not guarantee that a device speech-recognition service supports a language.
 
-The current app is designed around Hindi and English contact-search workflows. It can compare Latin and Devanagari forms using Android ICU transliteration and language-provider implementations. The language registry is intended to be extensible, but adding a transliterator alone does not guarantee speech recognition for a new language. Recognition depends on the Android speech service and available language models.
+If you want to add a language, improve matching, fix an issue, or improve accessibility:
 
-## Privacy
+1. Open an [issue](https://github.com/anoosing/voice-contacts/issues) describing the use case and example contact/search text.
+2. For code changes, fork the repository and create a focused pull request.
+3. Include device/Android version details and reproducible steps for bugs.
 
-Voice Contact reads contacts from the device after Android grants contact permission. The app does not require an account or operate its own application backend. Android's speech-recognition provider may process voice input according to its own implementation and privacy policy; offline recognition availability varies by device and provider.
+Please do not include real contact names, phone numbers, recordings, or other personal data in issues.
 
-Read the [Voice Contact privacy policy](https://anoosing.github.io/voice-contacts/privacy.html) before installing.
+## Frequently asked questions
 
-## Known limitations
+**Does it work without typing?**  
+Yes. Tap the microphone and speak a contact name. Manual text search is also available.
 
-- Speech recognition language detection and automatic language switching depend on the installed recognition provider and available language models.
-- Speech recognition may require an internet connection, depending on the provider and device settings.
-- Direct calling requires Android's `CALL_PHONE` permission and a device with calling capability.
-- Android may show a SIM-selection prompt if the device is configured to ask which SIM to use.
-- Approximate matching can return similar names. Always verify the selected contact before calling.
+**Does it support Hindi names?**  
+It supports Hindi and English contact searching, including Devanagari and Latin-script variants. Actual speech transcription depends on the recognition service installed on the phone.
 
-## Contributing
+**Does it call someone automatically when it hears a name?**  
+No. The user reviews the results and selects a contact before the call is started.
 
-Issues, bug reports and pull requests are welcome. Please include your Android version, device model, reproduction steps and relevant logs when reporting a problem. Do not include real contact names, phone numbers, recordings or other personal data in public issues.
+**Does it need internet?**  
+The app itself has no project-operated backend. Speech recognition may require internet depending on the Android recognition provider and its configuration.
+
+**Can I contribute?**  
+Yes. Please use GitHub issues and pull requests. See the contribution notes above.
 
 ## License
 
